@@ -1,3 +1,12 @@
+// Package runner provides Docker-based Semgrep scan orchestration with secure token handling.
+//
+// Token Security Architecture (REQ-mcp-O8):
+// - Token is read once at server startup from SEMGREP_APP_TOKEN environment variable
+// - Token is stored in Runner and never modified or re-read per-request
+// - Token is passed to Docker containers via -e flag (environment variable, not CLI arg)
+// - Token never appears in stdout, stderr, or error messages
+// - All Docker commands are executed via exec.CommandContext with timeout support
+// - Graceful shutdown implemented: docker stop → docker kill on timeout
 package runner
 
 import (
@@ -16,12 +25,21 @@ const (
 
 // Runner orchestrates Docker-based Semgrep scans
 // REQ-mcp-O4: Uses Docker CLI (no SDK) for container orchestration
+// REQ-mcp-O8: Token security - reads once at startup, passes via Docker env, never logged
 type Runner struct {
 	token string
 }
 
 // NewRunner creates a new Runner with the given Semgrep API token
-// The token is passed to the Docker container via SEMGREP_APP_TOKEN environment variable
+// Token lifecycle (REQ-mcp-O8):
+// - Read once at server startup from environment (see cmd/opengrep-mcp/main.go)
+// - Stored in Runner and passed to all scan requests
+// - Passed to Docker container via -e SEMGREP_APP_TOKEN= flag (environment variable)
+// - NEVER included in error messages, logs, or output
+// - NEVER passed as command-line argument (which would be visible in ps output)
+//
+// The token parameter may be empty string for testing or if Pro tier is not enabled.
+// RunScan() will validate and return error if Pro tier is requested without token.
 func NewRunner(token string) *Runner {
 	return &Runner{
 		token: token,
