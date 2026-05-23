@@ -15,11 +15,13 @@ const (
 )
 
 // Runner orchestrates Docker-based Semgrep scans
+// REQ-mcp-O4: Uses Docker CLI (no SDK) for container orchestration
 type Runner struct {
 	token string
 }
 
-// NewRunner creates a new Runner with the given API token
+// NewRunner creates a new Runner with the given Semgrep API token
+// The token is passed to the Docker container via SEMGREP_APP_TOKEN environment variable
 func NewRunner(token string) *Runner {
 	return &Runner{
 		token: token,

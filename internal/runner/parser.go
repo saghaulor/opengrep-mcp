@@ -42,8 +42,20 @@ type SemgrepError struct {
 	Message string `json:"message"`
 }
 
-// ParseAndNormalize parses Semgrep JSON output and normalizes findings
-// REQ-mcp-O7: Dataflow traces handled - sets HasTaint when dataflow_trace present
+// ParseAndNormalize parses Semgrep JSON output and normalizes findings to schema.Finding format
+//
+// Performs selective field mapping:
+// - Maps check_id → RuleID
+// - Maps path → FilePath
+// - Maps start/end positions → StartLine, StartColumn, EndLine, EndColumn
+// - Maps extra.message → Message
+// - Maps extra.severity → Severity
+// - Maps extra.fingerprint → Fingerprint
+//
+// Special handling:
+// - REQ-mcp-O7: Sets HasTaint=true when dataflow_trace is present
+// - Returns error if Semgrep JSON contains errors array
+// - No panics on invalid JSON (returns error instead)
 func ParseAndNormalize(rawJSON string) ([]schema.Finding, error) {
 	var output SemgrepOutput
 
@@ -52,7 +64,7 @@ func ParseAndNormalize(rawJSON string) ([]schema.Finding, error) {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
 
-	// Check for Semgrep errors
+	// Check for Semgrep errors and propagate them
 	if len(output.Errors) > 0 {
 		errMsg := "Semgrep errors: "
 		for _, e := range output.Errors {
@@ -61,10 +73,9 @@ func ParseAndNormalize(rawJSON string) ([]schema.Finding, error) {
 		return nil, fmt.Errorf(errMsg)
 	}
 
-	// Map results to normalized findings
+	// Map results to normalized findings (selective field mapping per D-15)
 	findings := make([]schema.Finding, 0, len(output.Results))
 	for _, result := range output.Results {
-		// Selective field mapping (D-15)
 		finding := schema.Finding{
 			RuleID:      result.CheckID,
 			FilePath:    result.Path,
