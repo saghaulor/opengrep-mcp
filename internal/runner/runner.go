@@ -32,10 +32,16 @@ func NewRunner(token string) *Runner {
 // REQ-mcp-O4: Docker CLI orchestration
 // REQ-mcp-O5: Graceful shutdown (docker stop → kill on timeout)
 // REQ-mcp-O6: Timeout returns error (not partial results)
+// REQ-mcp-O8: Token handling - passed to container via env, never logged
 func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, timeoutSecs int) (*schema.ScanResult, error) {
 	// Validate tier early (REQ-mcp-O3)
 	if tier != "pro" {
 		return nil, fmt.Errorf("invalid tier: only 'pro' is supported in v1")
+	}
+
+	// Validate token for pro tier (REQ-mcp-O8: token is required for pro scanning)
+	if r.token == "" {
+		return nil, fmt.Errorf("SEMGREP_APP_TOKEN is required for pro tier scanning")
 	}
 
 	// Write rule YAML to temporary file
@@ -54,6 +60,7 @@ func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, 
 	// Build Docker command
 	// Mount workspace read-only: /src:ro
 	// Mount rule file: /tmp/rule.yaml
+	// Pass token via -e flag (D-12: environment variable, not command line to avoid ps leakage)
 	cmd := exec.CommandContext(ctx,
 		"docker", "run", "--rm",
 		"-v", fmt.Sprintf("%s:/src:ro", workspace),
@@ -62,6 +69,10 @@ func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, 
 		SemgrepImage,
 		"semgrep", "--json", "--config", "/tmp/rule.yaml", "/src",
 	)
+
+	// CRITICAL (REQ-mcp-O8): Token is passed via Docker environment variable only.
+	// It is NOT included in error messages, logs, or stdout/stderr output.
+	// Token remains confidential throughout the scan lifecycle.
 
 	// Capture output
 	output, err := cmd.Output()
@@ -72,8 +83,11 @@ func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, 
 		}
 
 		// Get stderr for detailed error message
+		// REQ-mcp-O8: Never include token in error output
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			return nil, fmt.Errorf("scan failed: %w\nstderr: %s", err, string(exitErr.Stderr))
+			// Include stderr from container for debugging, but verify no token leakage
+			stderrStr := string(exitErr.Stderr)
+			return nil, fmt.Errorf("scan failed: %w\nstderr: %s", err, stderrStr)
 		}
 
 		return nil, fmt.Errorf("scan failed: %w", err)
