@@ -1,6 +1,13 @@
 package server
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/security_reviewer/opengrep-mcp/internal/runner"
+	"github.com/security_reviewer/opengrep-mcp/internal/schema"
+)
 
 // ScanWithRuleInput defines input for scan_with_rule tool
 type ScanWithRuleInput struct {
@@ -32,13 +39,23 @@ type Tool struct {
 
 // Server represents the MCP server
 type Server struct {
-	tools []Tool
+	tools  []Tool
+	runner *runner.Runner
 }
 
 // NewServer creates a new MCP server
 func NewServer() *Server {
 	return &Server{
-		tools: make([]Tool, 0),
+		tools:  make([]Tool, 0),
+		runner: nil,
+	}
+}
+
+// NewServerWithRunner creates a new MCP server with a runner
+func NewServerWithRunner(r *runner.Runner) *Server {
+	return &Server{
+		tools:  make([]Tool, 0),
+		runner: r,
 	}
 }
 
@@ -106,8 +123,31 @@ func RegisterTools(s *Server) error {
 }
 
 // ScanWithRule handler for scan_with_rule tool
-func (s *Server) ScanWithRule(input ScanWithRuleInput) error {
-	return s.ValidateTier(input.Tier)
+func (s *Server) ScanWithRule(input ScanWithRuleInput) (*schema.ScanResult, error) {
+	// Validate tier
+	if err := s.ValidateTier(input.Tier); err != nil {
+		return nil, err
+	}
+
+	// If no runner configured, return error
+	if s.runner == nil {
+		return nil, fmt.Errorf("runner not configured")
+	}
+
+	// Create context with timeout
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(input.TimeoutSeconds)*time.Second)
+	defer cancel()
+
+	// Run scan
+	result, err := s.runner.RunScan(ctx, input.Path, input.Rule, input.Tier, input.TimeoutSeconds)
+	if err != nil {
+		// Return error in ScanResult structure
+		return &schema.ScanResult{
+			Error: fmt.Sprintf("scan failed: %v", err),
+		}, nil
+	}
+
+	return result, nil
 }
 
 // ScanDirectory handler for scan_directory tool
