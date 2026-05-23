@@ -1,0 +1,32 @@
+.PHONY: build test test-short install clean verify-static deps all
+
+BINARY_NAME=opengrep-mcp
+BINARY_PATH=bin/$(BINARY_NAME)
+
+build:
+	@mkdir -p bin
+	CGO_ENABLED=0 go build -o $(BINARY_PATH) ./cmd/$(BINARY_NAME)
+	@echo "✓ Built static binary: $(BINARY_PATH)"
+
+test:
+	go test ./... -v
+
+test-short:
+	go test ./... -short -v
+
+install: build
+	CGO_ENABLED=0 go build -o $(HOME)/.claude/hooks/bin/$(BINARY_NAME) ./cmd/$(BINARY_NAME)
+	@echo "✓ Installed to $(HOME)/.claude/hooks/bin/$(BINARY_NAME)"
+
+clean:
+	rm -rf bin/
+	@echo "✓ Cleaned build artifacts"
+
+verify-static: build
+	@file $(BINARY_PATH) | grep -q "statically linked" && echo "✓ Binary is statically linked" || (echo "✗ Binary is NOT statically linked"; file $(BINARY_PATH))
+
+deps:
+	@echo "Dependencies:"
+	@go list -deps ./cmd/$(BINARY_NAME) | grep -E "github.com|gofr"
+
+all: test build verify-static

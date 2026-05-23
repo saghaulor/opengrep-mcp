@@ -1,0 +1,9 @@
+bin/
+*.test
+.idea/
+.vscode/
+*.o
+*.a
+*.so
+.DS_Store
+go.sum
