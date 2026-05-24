@@ -429,17 +429,17 @@ func TestRunScanWithBackendVariations(t *testing.T) {
 
 			// Mock Docker command (verify config is passed correctly)
 			// In real execution, Docker will run; in test, we verify config only
-			if r.cfg.Backend != tt.backend {
-				t.Errorf("backend mismatch: expected %s, got %s", tt.backend, r.cfg.Backend)
+			if r.Config().Backend != tt.backend {
+				t.Errorf("backend mismatch: expected %s, got %s", tt.backend, r.Config().Backend)
 			}
 
-			if r.cfg.Token != tt.token {
-				t.Errorf("token mismatch: expected %q, got %q", tt.token, r.cfg.Token)
+			if r.Config().Token != tt.token {
+				t.Errorf("token mismatch: expected %q, got %q", tt.token, r.Config().Token)
 			}
 
 			// Verify image selection
 			expectedImage := tt.backend.ImageRef()
-			actualImage := r.cfg.Backend.ImageRef()
+			actualImage := r.Config().Backend.ImageRef()
 			if expectedImage != actualImage {
 				t.Errorf("image mismatch: expected %s, got %s", expectedImage, actualImage)
 			}
@@ -476,18 +476,18 @@ func TestDockerCommandConstruction(t *testing.T) {
 
 			// Verify config is set correctly (actual Docker invocation tested in integration tests)
 			// Token is always stored in config; it's only conditionally used in RunScan()
-			if r.cfg.Token != tt.token {
-				t.Errorf("expected token %q, got %q", tt.token, r.cfg.Token)
+			if r.Config().Token != tt.token {
+				t.Errorf("expected token %q, got %q", tt.token, r.Config().Token)
 			}
 
 			// Verify backend is correctly stored
-			if r.cfg.Backend != tt.backend {
-				t.Errorf("expected backend %s, got %s", tt.backend, r.cfg.Backend)
+			if r.Config().Backend != tt.backend {
+				t.Errorf("expected backend %s, got %s", tt.backend, r.Config().Backend)
 			}
 
 			// Verify correct image for backend
 			expectedImage := tt.backend.ImageRef()
-			if actualImage := r.cfg.Backend.ImageRef(); expectedImage != actualImage {
+			if actualImage := r.Config().Backend.ImageRef(); expectedImage != actualImage {
 				t.Errorf("expected image %s, got %s", expectedImage, actualImage)
 			}
 		})
@@ -507,11 +507,11 @@ func TestPhase4BackwardCompatibility(t *testing.T) {
 	}
 
 	// Verify old runner is created with Semgrep Pro backend (backward compat default)
-	if r.cfg.Backend != config.BackendSemgrepPro {
-		t.Errorf("backward compat: expected BackendSemgrepPro, got %s", r.cfg.Backend)
+	if r.Config().Backend != config.BackendSemgrepPro {
+		t.Errorf("backward compat: expected BackendSemgrepPro, got %s", r.Config().Backend)
 	}
 
-	if r.cfg.Token != token {
+	if r.Config().Token != token {
 		t.Errorf("backward compat: token not preserved")
 	}
 }
@@ -525,12 +525,12 @@ func TestPhase4TokenHandling(t *testing.T) {
 
 	// RunScan with pro tier should error if token empty
 	// (This is integration test; unit test verifies config only)
-	if r.cfg.Token != "" {
+	if r.Config().Token != "" {
 		t.Error("phase 4 compat: token not empty when constructed with empty string")
 	}
 
 	r2 := NewRunner("valid-token")
-	if r2.cfg.Token != "valid-token" {
+	if r2.Config().Token != "valid-token" {
 		t.Error("phase 4 compat: token not preserved")
 	}
 }

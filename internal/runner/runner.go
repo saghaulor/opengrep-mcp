@@ -47,6 +47,11 @@ func NewRunnerWithConfig(cfg *config.RunnerConfig) *Runner {
 	}
 }
 
+// Config returns the RunnerConfig used by this runner (for testing purposes).
+func (r *Runner) Config() *config.RunnerConfig {
+	return r.cfg
+}
+
 // NewRunner creates a new Runner using the legacy Phase 4 interface (deprecated).
 // For backward compatibility, this creates a RunnerConfig with Semgrep Pro backend.
 // New code should use NewRunnerWithConfig() instead.
