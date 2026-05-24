@@ -15,11 +15,11 @@ type SemgrepOutput struct {
 
 // SemgrepResult represents a single finding from Semgrep
 type SemgrepResult struct {
-	CheckID string            `json:"check_id"`
-	Path    string            `json:"path"`
-	Start   SemgrepPosition   `json:"start"`
-	End     SemgrepPosition   `json:"end"`
-	Extra   SemgrepExtra      `json:"extra"`
+	CheckID string          `json:"check_id"`
+	Path    string          `json:"path"`
+	Start   SemgrepPosition `json:"start"`
+	End     SemgrepPosition `json:"end"`
+	Extra   SemgrepExtra    `json:"extra"`
 }
 
 // SemgrepPosition represents a file position

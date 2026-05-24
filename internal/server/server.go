@@ -81,10 +81,10 @@ func RegisterTools(s *Server) error {
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"path":             map[string]string{"type": "string"},
-				"rule":             map[string]string{"type": "string"},
-				"tier":             map[string]string{"type": "string"},
-				"timeout_seconds":  map[string]string{"type": "integer"},
+				"path":            map[string]string{"type": "string"},
+				"rule":            map[string]string{"type": "string"},
+				"tier":            map[string]string{"type": "string"},
+				"timeout_seconds": map[string]string{"type": "integer"},
 			},
 			"required": []string{"path", "rule", "tier", "timeout_seconds"},
 		},
@@ -97,9 +97,9 @@ func RegisterTools(s *Server) error {
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"path":             map[string]string{"type": "string"},
-				"tier":             map[string]string{"type": "string"},
-				"timeout_seconds":  map[string]string{"type": "integer"},
+				"path":            map[string]string{"type": "string"},
+				"tier":            map[string]string{"type": "string"},
+				"timeout_seconds": map[string]string{"type": "integer"},
 			},
 			"required": []string{"path", "tier", "timeout_seconds"},
 		},
@@ -112,8 +112,8 @@ func RegisterTools(s *Server) error {
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"path":             map[string]string{"type": "string"},
-				"timeout_seconds":  map[string]string{"type": "integer"},
+				"path":            map[string]string{"type": "string"},
+				"timeout_seconds": map[string]string{"type": "integer"},
 			},
 			"required": []string{"path", "timeout_seconds"},
 		},
