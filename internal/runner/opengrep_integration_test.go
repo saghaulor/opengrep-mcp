@@ -14,6 +14,9 @@ import (
 
 // TestRunScanOpengrep_RealContainer runs opengrep with a real Docker container
 // This test requires Docker to be running and opengrep image to be available
+// NOTE: As of 2026-05-24, the official opengrep/opengrep:1.20.0 image is not yet
+// available on Docker Hub. This test is structured to be ready for when the image
+// is released. Currently, this test will skip or fail appropriately.
 func TestRunScanOpengrep_RealContainer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
@@ -53,6 +56,10 @@ func main() {
 
 	result, err := r.RunScan(ctx, tmpDir, ruleYAML, "pro", 10)
 	if err != nil {
+		// If Docker image is not available, skip the test
+		if stringContains(err.Error(), "Unable to find image") || stringContains(err.Error(), "repository does not exist") {
+			t.Skipf("skipping opengrep integration test: Docker image not available: %v", err)
+		}
 		t.Fatalf("RunScan with opengrep failed: %v", err)
 	}
 
@@ -118,6 +125,10 @@ func test() {
 
 	opengrepResult, err := opengrepRunner.RunScan(ctx, tmpDir, ruleYAML, "pro", 10)
 	if err != nil {
+		// If Docker image is not available, skip the test
+		if stringContains(err.Error(), "Unable to find image") || stringContains(err.Error(), "repository does not exist") {
+			t.Skipf("skipping opengrep parity test: Docker image not available: %v", err)
+		}
 		t.Fatalf("opengrep RunScan failed: %v", err)
 	}
 
@@ -137,8 +148,8 @@ func test() {
 			if finding.RuleID == "" {
 				t.Error("Semgrep finding missing RuleID")
 			}
-			if finding.Path == "" {
-				t.Error("Semgrep finding missing Path")
+			if finding.FilePath == "" {
+				t.Error("Semgrep finding missing FilePath")
 			}
 		}
 
@@ -146,8 +157,8 @@ func test() {
 			if finding.RuleID == "" {
 				t.Error("opengrep finding missing RuleID")
 			}
-			if finding.Path == "" {
-				t.Error("opengrep finding missing Path")
+			if finding.FilePath == "" {
+				t.Error("opengrep finding missing FilePath")
 			}
 		}
 	}
