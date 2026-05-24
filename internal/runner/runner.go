@@ -1,12 +1,17 @@
-// Package runner provides Docker-based Semgrep scan orchestration with secure token handling.
+// Package runner provides Docker-based scan orchestration with backend selection and secure token handling.
+//
+// Backend Selection (Phase 5):
+// - Supports multiple SAST backends: Semgrep Pro (commercial) and opengrep (open-source)
+// - Backend is selected via SAST_ENGINE environment variable at server startup
+// - Runner is configured with RunnerConfig specifying backend and credentials
 //
 // Token Security Architecture (REQ-mcp-O8):
 // - Token is read once at server startup from SEMGREP_APP_TOKEN environment variable
-// - Token is stored in Runner and never modified or re-read per-request
+// - Token is stored in RunnerConfig and never modified or re-read per-request
 // - Token is passed to Docker containers via -e flag (environment variable, not CLI arg)
+// - Token is only passed for Semgrep Pro backend; opengrep backend ignores token
 // - Token never appears in stdout, stderr, or error messages
 // - All Docker commands are executed via exec.CommandContext with timeout support
-// - Graceful shutdown implemented: docker stop → docker kill on timeout
 package runner
 
 import (
@@ -15,52 +20,63 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/security_reviewer/opengrep-mcp/internal/config"
 	"github.com/security_reviewer/opengrep-mcp/internal/schema"
 )
 
+// Deprecated: SemgrepImage constant kept for backward compatibility.
+// Use Backend.ImageRef() instead for backend-agnostic image selection.
 const (
-	// SemgrepImage is the Docker image for Semgrep Pro
 	SemgrepImage = "returntocorp/semgrep:1.55.0"
 )
 
-// Runner orchestrates Docker-based Semgrep scans
+// Runner orchestrates Docker-based scans with configurable backend support.
+// Phase 5: Runner now uses RunnerConfig for backend selection and conditional token handling.
 // REQ-mcp-O4: Uses Docker CLI (no SDK) for container orchestration
 // REQ-mcp-O8: Token security - reads once at startup, passes via Docker env, never logged
 type Runner struct {
-	token string
+	cfg *config.RunnerConfig
 }
 
-// NewRunner creates a new Runner with the given Semgrep API token
-// Token lifecycle (REQ-mcp-O8):
-// - Read once at server startup from environment (see cmd/opengrep-mcp/main.go)
-// - Stored in Runner and passed to all scan requests
-// - Passed to Docker container via -e SEMGREP_APP_TOKEN= flag (environment variable)
-// - NEVER included in error messages, logs, or output
-// - NEVER passed as command-line argument (which would be visible in ps output)
-//
-// The token parameter may be empty string for testing or if Pro tier is not enabled.
-// RunScan() will validate and return error if Pro tier is requested without token.
-func NewRunner(token string) *Runner {
+// NewRunnerWithConfig creates a new Runner with backend configuration.
+// This is the primary constructor for Phase 5 and later.
+// The config parameter specifies which backend to use and provides credentials (if needed).
+func NewRunnerWithConfig(cfg *config.RunnerConfig) *Runner {
 	return &Runner{
-		token: token,
+		cfg: cfg,
 	}
 }
 
-// RunScan executes a Semgrep scan in Docker with timeout handling and graceful shutdown
+// NewRunner creates a new Runner using the legacy Phase 4 interface (deprecated).
+// For backward compatibility, this creates a RunnerConfig with Semgrep Pro backend.
+// New code should use NewRunnerWithConfig() instead.
+//
+// Deprecated: Use NewRunnerWithConfig() instead.
+func NewRunner(token string) *Runner {
+	return NewRunnerWithConfig(&config.RunnerConfig{
+		Backend: config.BackendSemgrepPro,
+		Token:   token,
+	})
+}
+
+// RunScan executes a scan in Docker with configurable backend and conditional token handling.
 // REQ-mcp-O4: Docker CLI orchestration
 // REQ-mcp-O5: Graceful shutdown (docker stop → kill on timeout)
 // REQ-mcp-O6: Timeout returns error (not partial results)
-// REQ-mcp-O8: Token handling - passed to container via env, never logged
+// REQ-mcp-O8: Token handling - passed to container via env only for Semgrep Pro, never logged
 func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, timeoutSecs int) (*schema.ScanResult, error) {
 	// Validate tier early (REQ-mcp-O3)
 	if tier != "pro" {
 		return nil, fmt.Errorf("invalid tier: only 'pro' is supported in v1")
 	}
 
-	// Validate token for pro tier (REQ-mcp-O8: token is required for pro scanning)
-	if r.token == "" {
-		return nil, fmt.Errorf("SEMGREP_APP_TOKEN is required for pro tier scanning")
+	// Phase 5: Conditional token validation (only required for Semgrep Pro)
+	if r.cfg.Backend == config.BackendSemgrepPro {
+		if r.cfg.Token == "" {
+			return nil, fmt.Errorf("SEMGREP_APP_TOKEN is required for Semgrep Pro backend")
+		}
 	}
+	// For opengrep: token is ignored (no validation needed)
 
 	// Write rule YAML to temporary file
 	tmpRule, err := os.CreateTemp("", "semgrep-rule-*.yaml")
@@ -78,15 +94,25 @@ func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, 
 	// Build Docker command
 	// Mount workspace read-only: /src:ro
 	// Mount rule file: /tmp/rule.yaml
-	// Pass token via -e flag (D-12: environment variable, not command line to avoid ps leakage)
-	cmd := exec.CommandContext(ctx,
-		"docker", "run", "--rm",
+	dockerArgs := []string{
+		"run", "--rm",
 		"-v", fmt.Sprintf("%s:/src:ro", workspace),
 		"-v", fmt.Sprintf("%s:/tmp/rule.yaml:ro", tmpRule.Name()),
-		"-e", fmt.Sprintf("SEMGREP_APP_TOKEN=%s", r.token),
-		SemgrepImage,
+	}
+
+	// Phase 5: Only pass token for Semgrep Pro (opengrep ignores credentials)
+	// Token passed via -e flag (D-12: environment variable, not command line to avoid ps leakage)
+	if r.cfg.Backend == config.BackendSemgrepPro {
+		dockerArgs = append(dockerArgs, "-e", fmt.Sprintf("SEMGREP_APP_TOKEN=%s", r.cfg.Token))
+	}
+
+	// Add image and semgrep command (Phase 5: backend-aware image selection)
+	dockerArgs = append(dockerArgs,
+		r.cfg.Backend.ImageRef(), // Select image based on backend
 		"semgrep", "--json", "--config", "/tmp/rule.yaml", "/src",
 	)
+
+	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
 
 	// CRITICAL (REQ-mcp-O8): Token is passed via Docker environment variable only.
 	// It is NOT included in error messages, logs, or stdout/stderr output.
@@ -111,7 +137,7 @@ func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, 
 		return nil, fmt.Errorf("scan failed: %w", err)
 	}
 
-	// Parse and normalize JSON output
+	// Parse and normalize JSON output (works with both backends per RESEARCH.md)
 	findings, err := ParseAndNormalize(string(output))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse Semgrep JSON: %w", err)
