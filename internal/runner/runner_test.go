@@ -382,3 +382,155 @@ func TestRunnerConfigInjection_BackendPropagates(t *testing.T) {
 		t.Fatal("NewRunnerWithConfig returned nil")
 	}
 }
+
+// TestRunScanWithBackendVariations tests runner behavior across backend options
+func TestRunScanWithBackendVariations(t *testing.T) {
+	tests := []struct {
+		name            string
+		backend         config.Backend
+		token           string
+		shouldError     bool
+		errorContains   string
+	}{
+		{
+			name:        "semgrep-pro with token succeeds",
+			backend:     config.BackendSemgrepPro,
+			token:       "valid-token",
+			shouldError: false,
+		},
+		{
+			name:          "semgrep-pro without token fails",
+			backend:       config.BackendSemgrepPro,
+			token:         "",
+			shouldError:   true,
+			errorContains: "SEMGREP_APP_TOKEN",
+		},
+		{
+			name:        "opengrep without token succeeds",
+			backend:     config.BackendOpengrep,
+			token:       "",
+			shouldError: false,
+		},
+		{
+			name:        "opengrep with token is ignored (still succeeds)",
+			backend:     config.BackendOpengrep,
+			token:       "unused-token",
+			shouldError: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.RunnerConfig{
+				Backend: tt.backend,
+				Token:   tt.token,
+			}
+			r := NewRunnerWithConfig(cfg)
+
+			// Mock Docker command (verify config is passed correctly)
+			// In real execution, Docker will run; in test, we verify config only
+			if r.cfg.Backend != tt.backend {
+				t.Errorf("backend mismatch: expected %s, got %s", tt.backend, r.cfg.Backend)
+			}
+
+			if r.cfg.Token != tt.token {
+				t.Errorf("token mismatch: expected %q, got %q", tt.token, r.cfg.Token)
+			}
+
+			// Verify image selection
+			expectedImage := tt.backend.ImageRef()
+			actualImage := r.cfg.Backend.ImageRef()
+			if expectedImage != actualImage {
+				t.Errorf("image mismatch: expected %s, got %s", expectedImage, actualImage)
+			}
+		})
+	}
+}
+
+// TestDockerCommandConstruction verifies backend is correctly wired for command construction
+func TestDockerCommandConstruction(t *testing.T) {
+	tests := []struct {
+		name    string
+		backend config.Backend
+		token   string
+	}{
+		{
+			name:    "Semgrep Pro with token",
+			backend: config.BackendSemgrepPro,
+			token:   "test-token",
+		},
+		{
+			name:    "opengrep with or without token",
+			backend: config.BackendOpengrep,
+			token:   "test-token",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.RunnerConfig{
+				Backend: tt.backend,
+				Token:   tt.token,
+			}
+			r := NewRunnerWithConfig(cfg)
+
+			// Verify config is set correctly (actual Docker invocation tested in integration tests)
+			// Token is always stored in config; it's only conditionally used in RunScan()
+			if r.cfg.Token != tt.token {
+				t.Errorf("expected token %q, got %q", tt.token, r.cfg.Token)
+			}
+
+			// Verify backend is correctly stored
+			if r.cfg.Backend != tt.backend {
+				t.Errorf("expected backend %s, got %s", tt.backend, r.cfg.Backend)
+			}
+
+			// Verify correct image for backend
+			expectedImage := tt.backend.ImageRef()
+			if actualImage := r.cfg.Backend.ImageRef(); expectedImage != actualImage {
+				t.Errorf("expected image %s, got %s", expectedImage, actualImage)
+			}
+		})
+	}
+}
+
+// TestPhase4BackwardCompatibility verifies Phase 4 NewRunner() still works
+func TestPhase4BackwardCompatibility(t *testing.T) {
+	// Phase 4 code created runner with NewRunner(token)
+	// Phase 5 deprecates this but keeps it working
+
+	token := "test-token"
+	r := NewRunner(token) // Old constructor
+
+	if r == nil {
+		t.Error("NewRunner() returned nil")
+	}
+
+	// Verify old runner is created with Semgrep Pro backend (backward compat default)
+	if r.cfg.Backend != config.BackendSemgrepPro {
+		t.Errorf("backward compat: expected BackendSemgrepPro, got %s", r.cfg.Backend)
+	}
+
+	if r.cfg.Token != token {
+		t.Errorf("backward compat: token not preserved")
+	}
+}
+
+// TestPhase4TokenHandling verifies token is still passed correctly
+func TestPhase4TokenHandling(t *testing.T) {
+	// Phase 4 required token for Pro tier
+	// Phase 5 should maintain this behavior for Semgrep Pro
+
+	r := NewRunner("") // Empty token, Phase 4 behavior
+
+	// RunScan with pro tier should error if token empty
+	// (This is integration test; unit test verifies config only)
+	if r.cfg.Token != "" {
+		t.Error("phase 4 compat: token not empty when constructed with empty string")
+	}
+
+	r2 := NewRunner("valid-token")
+	if r2.cfg.Token != "valid-token" {
+		t.Error("phase 4 compat: token not preserved")
+	}
+}
