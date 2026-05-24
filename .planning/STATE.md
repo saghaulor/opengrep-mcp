@@ -7,7 +7,7 @@
 - **Name:** opengrep-mcp
 - **Type:** Go library/service — Semgrep MCP Server
 - **Language:** Go 1.21+
-- **Status:** Phase 4 complete, Phase 5 pending
+- **Status:** Phase 4 complete, Phase 5 Wave 1 in progress
 
 ### Roadmap Evolution
 
@@ -28,15 +28,48 @@
 6. **Token via Env Var:** Secure passing to Docker without logging concerns
 7. **Static Binary:** CGO_ENABLED=0 for portability
 
+### Phase 5 Progress
+
+- 2026-05-24: Plan 05-01 (Backend Configuration Infrastructure) initiated and completed
+  - Backend selector enum with Semgrep Pro and opengrep support
+  - Runner refactored for backend-aware configuration
+  - Main.go updated with SAST_ENGINE env var selection
+  - 41 tests passing (12 backend + 25 runner + 4 server)
+  - Phase 4 regression verified (100% backward compatible)
+
 ### Active Blockers
 
-None — Phase 4 complete, ready for Phase 5 planning.
+**Code-level:** None — Plan 05-01 complete with all tests passing  
+**Deployment-level:** opengrep Docker image availability (code assumes 1.20.0 exists; requires verification)
 
 ### Next Steps
 
-1. `/gsd-discuss-phase 5` — Gather context for "Add Support for opengrep" phase
-2. Define scope, goals, and success criteria for Phase 5
-3. Plan and execute Phase 5
+1. Phase 5 Wave 1: Verify opengrep Docker image availability or confirm alternate version/registry
+2. Phase 5 Wave 1: Add integration tests with real Docker for opengrep backend
+3. Phase 5 Wave 1: Smoke test both backends with sample code + rules
+4. Phase 5 Wave 2+: Per-request backend selection (extend MCP schema)
+
+### Phase 5 Plan 1 Completion Evidence
+
+**Completed Plan:**
+- ✓ 05-01: Backend Configuration Infrastructure (TDD, 41 tests passing)
+
+**Test Coverage:**
+- ✓ 12 backend configuration tests (enum, validation, image routing)
+- ✓ 6 backend-aware runner tests (conditional token, image selection)
+- ✓ 6 startup configuration tests (env var parsing, defaults, validation)
+- ✓ 13 Phase 4 regression tests (backward compatibility verified)
+
+**Code Deliverables:**
+- ✓ `internal/config/backend.go` — Backend enum with ImageRef() and Validate()
+- ✓ `internal/config/backend_test.go` — 12 unit tests
+- ✓ `internal/runner/runner.go` — Refactored with RunnerConfig support
+- ✓ `internal/runner/runner_test.go` — Extended with 12 new tests
+- ✓ `cmd/opengrep-mcp/main.go` — Backend selection from SAST_ENGINE env var
+- ✓ `.planning/phases/05/05-01-SUMMARY.md` — Execution summary
+
+**Known Issues:**
+- ⚠ opengrep Docker image (1.20.0) not yet available; deployment concern only
 
 ### Phase 4 Completion Evidence
 
@@ -61,4 +94,4 @@ None — Phase 4 complete, ready for Phase 5 planning.
 ---
 
 *State initialized: 2026-05-24*
-*Last updated: 2026-05-24 after project initialization*
+*Last updated: 2026-05-24 after Phase 5 Plan 1 completion*

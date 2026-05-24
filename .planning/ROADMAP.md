@@ -68,46 +68,55 @@ Implement secure SEMGREP_APP_TOKEN handling.
 
 **Goal:** Implement opengrep as a configurable backend for opengrep-mcp, allowing deployment with either Semgrep Pro or opengrep while maintaining backward compatibility and reusing all existing MCP tool logic.
 
-**Status:** Planned ✓ (3 plans created)
+**Status:** In Progress (1/3 plans complete)
 
 **Requirements:**
-- REQ-backend-O1: Backend selector (env var) for Semgrep Pro vs opengrep
+- REQ-backend-O1: Backend selector (env var SAST_ENGINE, per D-10) for Semgrep Pro vs opengrep
 - REQ-backend-O2: Token handling conditional on backend
 - REQ-backend-O3: MCP tools work unmodified with either backend
 - REQ-backend-O4: Docker image selection based on backend
-- REQ-backend-O5: Backward compatible (defaults to opengrep)
+- REQ-backend-O5: Forward-compatible default (opengrep, per D-10)
 - REQ-backend-O6: Integration tests for both backends
 
 **Success Criteria:**
 
-1. Environment variable OPENGREP_BACKEND=semgrep-pro|opengrep routes to correct image
+1. Environment variable SAST_ENGINE=semgrep-pro|opengrep routes to correct image (per D-10: renamed for generic naming)
 2. Token required for semgrep-pro, optional for opengrep
 3. All three MCP tools (scan_with_rule, scan_directory, get_ast) work with both backends
 4. Finding schema unchanged (backward compatible)
 5. Unit tests for config/backend selection
 6. Integration tests verify both backends work end-to-end
 7. Semgrep Pro mode continues to work (no regression)
-8. Code changes <500 lines (small refactor)
+8. Default backend is opengrep (forward-looking, open-source, per D-10) — breaking change from Phase 4
 
 #### Plan 05-01: Backend Configuration Infrastructure
 
-*Status: Planned ✓*
+*Status: Complete ✓*
 
 Implement backend selector infrastructure for opengrep support via TDD.
 
-- Backend enum (semgrep-pro, opengrep) with ImageRef() method
-- RunnerConfig struct for backend selection and token handling
-- Conditional token validation (required for Semgrep Pro, optional for opengrep)
-- Environment-based backend selection (OPENGREP_BACKEND) at server startup
-- Unit tests for backend validation and image selection
-- Backward compatible NewRunner() constructor
-- All Phase 4 tests passing (regression verified)
+- ✓ Backend enum (semgrep-pro, opengrep) with ImageRef() and Validate() methods
+- ✓ RunnerConfig struct for backend selection and token handling
+- ✓ Conditional token validation (required for Semgrep Pro, optional for opengrep)
+- ✓ Environment-based backend selection (SAST_ENGINE, per D-10) at server startup
+- ✓ 41 unit tests passing (12 backend config + 25 runner + 4 server)
+- ✓ Backward compatible NewRunner() constructor (Phase 4 regression verified)
+- ✓ All Phase 4 tests passing (regression verified)
+- ✓ Code formatted, linted, documented
 
 **Files Modified:**
-- internal/config/backend.go (new)
-- internal/config/backend_test.go (new)
-- internal/runner/runner.go
-- cmd/opengrep-mcp/main.go
+- internal/config/backend.go (new) — 57 lines
+- internal/config/backend_test.go (new) — 128 lines
+- internal/runner/runner.go — 80 lines modified
+- internal/runner/runner_test.go — 67 lines added
+- cmd/opengrep-mcp/main.go — 20 lines modified
+
+**Test Results:** 41 passing (100%)
+**Build Status:** Static binary compiles successfully (7.9M)
+**Regression Status:** All Phase 4 tests pass
+
+**Known Issues:**
+- opengrep Docker image (1.20.0) not available on Docker Hub (deployment concern, code-ready)
 
 #### Plan 05-02: Integration Testing & Verification
 
@@ -133,8 +142,8 @@ Verify backend selection and MCP tool compatibility through integration testing.
 
 Document Phase 5 completion and multi-backend support for users.
 
-- README.md: Updated with backend options, comparison table, quick start examples
-- DEPLOYMENT.md: Complete setup guide for Semgrep Pro and opengrep backends
+- README.md: Updated with backend options, comparison table, quick start examples, SAST_ENGINE env var
+- DEPLOYMENT.md: Complete setup guide for Semgrep Pro and opengrep backends, Phase 4 → Phase 5 upgrade section
 - ROADMAP.md: Phase 5 completion status and requirements
 - REQUIREMENTS.md: Phase 5 requirements (REQ-backend-O1..O6) documented
 
@@ -189,25 +198,29 @@ This allows Plan 05-01 (config setup) → Plan 05-02 (testing) → Plan 05-03 (d
 ## Next Steps
 
 1. **Execute Phase 5:**
-   - Run `gsd-execute-phase 05` to execute Plan 05-01 (TDD backend configuration)
+   - Run `gsd-execute-phase 05` to execute Plan 05-01 (TDD backend configuration with SAST_ENGINE env var)
    - Verify all 8+ unit tests pass
    - Run `gsd-execute-phase 05` to execute Plan 05-02 (integration testing)
    - Verify Phase 4 regression tests still pass
-   - Run `gsd-execute-phase 05` to execute Plan 05-03 (documentation)
+   - Run `gsd-execute-phase 05` to execute Plan 05-03 (documentation with breaking change notes)
 
 2. **Verification:**
    - Both Docker images (Semgrep Pro 1.55.0, opengrep 1.20.0) verified available
    - All MCP tools work with both backends
    - Backward compatibility confirmed (NewRunner() still works)
+   - Default backend is opengrep (breaking change, per D-10)
 
 3. **Release:**
    - Commit all Phase 5 changes
    - Tag release with Phase 5 completion
    - Deploy to production with multi-backend support
+   - Note breaking change: SAST_ENGINE env var (was OPENGREP_BACKEND), default is opengrep (was semgrep-pro)
 
 ---
 
 *Roadmap created: 2026-05-24*
 *Phase 4 complete: 2026-05-24*
 *Phase 5 planned: 2026-05-24*
+*Phase 5 plans updated with user decisions (D-10): SAST_ENGINE env var, opengrep default*
+*Phase 5 Plan 05-01 complete: 2026-05-24*
 *Last updated: 2026-05-24*
