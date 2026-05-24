@@ -386,11 +386,11 @@ func TestRunnerConfigInjection_BackendPropagates(t *testing.T) {
 // TestRunScanWithBackendVariations tests runner behavior across backend options
 func TestRunScanWithBackendVariations(t *testing.T) {
 	tests := []struct {
-		name            string
-		backend         config.Backend
-		token           string
-		shouldError     bool
-		errorContains   string
+		name          string
+		backend       config.Backend
+		token         string
+		shouldError   bool
+		errorContains string
 	}{
 		{
 			name:        "semgrep-pro with token succeeds",
