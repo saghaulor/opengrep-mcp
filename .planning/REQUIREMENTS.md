@@ -51,7 +51,7 @@
 
 - [ ] **REQ-backend-O1**: Backend selector (env var OPENGREP_BACKEND)
   - Accepts: "semgrep-pro", "opengrep"
-  - Default: "semgrep-pro" (backward compatible if unset)
+  - Default: "opengrep" (forward-compatible: defaults to opengrep)
   - Validated at server startup (fail fast on invalid values)
 
 - [ ] **REQ-backend-O2**: Token handling conditional on backend
@@ -71,9 +71,9 @@
   - Image selection via Backend.ImageRef() method
   - No "latest" tags (versions pinned for reproducibility)
 
-- [ ] **REQ-backend-O5**: Backward compatible (defaults to Semgrep Pro)
+- [ ] **REQ-backend-O5**: Forward-compatible (defaults to opengrep, supports Semgrep Pro)
   - NewRunner(token) constructor still works
-  - Defaults to semgrep-pro backend if OPENGREP_BACKEND unset
+  - Defaults to opengrep backend if OPENGREP_BACKEND unset
   - Phase 4 tests pass without modification
 
 - [ ] **REQ-backend-O6**: Integration tests for both backends
@@ -89,7 +89,7 @@
 3. Backend.Validate() and Backend.ImageRef() methods
 4. Token validation conditional in RunScan() method
 5. Main.go reads OPENGREP_BACKEND from environment
-6. Default backend is semgrep-pro (backward compatible)
+6. Default backend is opengrep (open-source, forward-looking)
 7. All unit tests pass (8+ backend tests)
 8. All integration tests pass (6+ docker/parity tests)
 9. Phase 4 regression tests pass (backward compatibility verified)

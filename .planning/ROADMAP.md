@@ -75,7 +75,7 @@ Implement secure SEMGREP_APP_TOKEN handling.
 - REQ-backend-O2: Token handling conditional on backend
 - REQ-backend-O3: MCP tools work unmodified with either backend
 - REQ-backend-O4: Docker image selection based on backend
-- REQ-backend-O5: Backward compatible (defaults to Semgrep Pro)
+- REQ-backend-O5: Backward compatible (defaults to opengrep)
 - REQ-backend-O6: Integration tests for both backends
 
 **Success Criteria:**
