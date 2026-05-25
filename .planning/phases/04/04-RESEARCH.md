@@ -609,17 +609,11 @@ res, err := cs.CallTool(ctx, &mcp.CallToolParams{
 
 ---
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Language detection for GetAST**
-   - What we know: `--dump-ast` requires `-l <lang>`; the `GetASTInput` struct needs a `language` field
-   - What's unclear: Should the handler try to infer language from file extension if `language` is empty, or make it required?
-   - Recommendation: Make `language` required; add it to the JSON schema with description listing supported values
+1. **Language detection for GetAST** — RESOLVED: `language` field is **required** in `GetASTInput` struct. No extension inference. Planner implemented this as `Language string` with `jsonschema:"required"` tag (CONTEXT.md D-06, RESEARCH Pitfall 5).
 
-2. **opengrep official Docker image**
-   - What we know: `opengrep/opengrep:1.20.0` does not exist on Docker Hub (confirmed via API). opengrep publishes binary releases only.
-   - What's unclear: Is there a planned Docker Hub publication? The STATE.md already flags this as a known issue.
-   - Recommendation: Phase 4 focus on semgrep backend only. opengrep Docker image is blocked on upstream publication; integration tests already skip gracefully.
+2. **opengrep official Docker image** — RESOLVED: Not available on Docker Hub (confirmed `count: 0`). Phase 4 focuses on semgrep backend. Integration tests for opengrep backend skip gracefully (pre-existing known issue documented in STATE.md). Not a Phase 4 blocker.
 
 ---
 
