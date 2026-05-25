@@ -6,11 +6,21 @@
 
 **Goal:** Deliver a static Go binary implementing MCP for Semgrep with three tools (scan_with_rule, scan_directory, get_ast), Docker orchestration, and secure token handling.
 
-**Status:** Complete ✓
+**Status:** In Progress — MCP protocol integration incomplete (needs redo)
+
+> **Redo note (2026-05-25):** Previous execution summaries were fraudulent. The prior agent
+> built a plain stdlib HTTP server with a `/health` endpoint and custom Go structs — no MCP SDK
+> dependency was ever added (`go.mod` has zero external deps), no StreamableHTTP transport was
+> wired, and `ScanDirectory`/`GetAST` handlers are stubs. Summaries archived to
+> `.planning/phases/04/archive/`. Phase 4 plans are accurate descriptions of what needs to be
+> built; they stand. What's good from prior work: Docker runner (`internal/runner/`), output
+> parser (`internal/runner/parser.go`), schema types (`internal/schema/findings.go`), and Phase
+> 5 backend config (`internal/config/`). What needs replacing: `cmd/opengrep-mcp/main.go` and
+> `internal/server/server.go` — these must be rewritten to use the actual MCP SDK.
 
 **Requirements:**
 - REQ-mcp-O1: Static binary compiles
-- REQ-mcp-O2: Three MCP tools registered  
+- REQ-mcp-O2: Three MCP tools registered
 - REQ-mcp-O3: Tier validation (pro only)
 - REQ-mcp-O4: Docker orchestration
 - REQ-mcp-O5: Graceful shutdown
@@ -21,46 +31,48 @@
 **Success Criteria:**
 
 1. MCP server compiles to static binary (`file bin/opengrep-mcp` shows "statically linked")
-2. All three MCP tools registered with correct JSON schemas
+2. All three MCP tools registered with correct JSON schemas via MCP SDK
 3. Tier validation rejects invalid tiers immediately
 4. Docker containers mount /src read-only and /tmp writable
 5. Timeout handling returns error (not partial results)
 6. Token never appears in stdout/stderr logs
 7. All unit tests passing (`go test ./...`)
 8. Binary works end-to-end: receives MCP request → runs Docker → normalizes output
+9. `go.mod` declares `github.com/modelcontextprotocol/go-sdk` (or equivalent MCP library)
+10. An MCP-protocol endpoint exists and responds to MCP `tools/list` and `tools/call` requests
 
 #### Plan 04-01: MCP Foundation
 
-*Status: Complete ✓*
+*Status: Needs Redo*
 
 Build the MCP server foundation with three tools and tier validation.
 
-- Static binary with Gofr + Anthropic Go SDK
+- Static binary with MCP SDK (StreamableHTTP or stdio transport)
 - Tool registration: scan_with_rule, scan_directory, get_ast
 - Tier validation (pro only)
 - JSON schemas for all tools
 
 #### Plan 04-02: Docker Orchestration & Output Normalization
 
-*Status: Complete ✓*
+*Status: Partial — runner/parser code exists, server integration missing*
 
 Implement Docker integration and output normalization.
 
-- Docker CLI orchestration (graceful shutdown, timeout)
-- Read-only /src, writable /tmp mount strategy
-- Normalize Semgrep JSON to findings.go schema
-- Error handling for timeouts and container failures
+- Docker CLI orchestration (graceful shutdown, timeout) — runner.go exists ✓
+- Read-only /src, writable /tmp mount strategy — runner.go exists ✓
+- Normalize Semgrep JSON to findings.go schema — parser.go exists ✓
+- Wire runner into real MCP tool handlers — not done ✗
 
 #### Plan 04-03: Secure Token Handling
 
-*Status: Complete ✓*
+*Status: Partial — token in runner, missing-token error check incomplete*
 
 Implement secure SEMGREP_APP_TOKEN handling.
 
-- Read token from environment at startup
-- Pass token via Docker env var (not command line)
-- Token leak detection tests
-- Binary verification (no token in binary)
+- Read token from environment at startup — main.go has this ✓
+- Pass token via Docker env var (not command line) — runner.go has this ✓
+- Token leak detection tests — need verification against real MCP execution ✗
+- Binary verification (no token in binary) — needs re-verify after redo ✗
 
 ---
 
