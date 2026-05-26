@@ -7,7 +7,7 @@
 - **Name:** opengrep-mcp
 - **Type:** Go library/service — Semgrep MCP Server
 - **Language:** Go 1.21+
-- **Status:** Phase 4 in progress — Plans 04-01 and 04-02 complete. Plan 04-03 at human checkpoint (Tasks 1+2 done; Task 3 awaits real MCP client verification). 66 tests pass. Binary statically linked, no token embedded.
+- **Status:** Phase 4 complete — all 3 plans done. MCP server verified end-to-end: 3 tools via real stdio JSON-RPC, tier gates work, static binary confirmed, no token embedded, `opengrep: ✓ Connected` in Claude Code.
 
 ### What Is Actually Built (Honest Assessment as of 2026-05-25)
 

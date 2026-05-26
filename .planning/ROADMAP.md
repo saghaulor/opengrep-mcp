@@ -43,7 +43,7 @@
 Plans:
 - [x] 04-01-PLAN.md — MCP foundation: go-sdk dependency, typed tool registration (mcp.AddTool), tier validation, stdio server bootstrap, static binary (Wave 1)
 - [x] 04-02-PLAN.md — Docker wiring + get_ast: wire runner.RunScan into scan_with_rule/scan_directory, new DumpAST method for get_ast (--dump-ast --json -l) (Wave 2)
-- [~] 04-03-PLAN.md — Token security & binary verification: token-leak capture test, strings-based binary inspection, end-to-end protocol checkpoint (Wave 2) — Tasks 1+2 done; awaiting human checkpoint (Task 3)
+- [x] 04-03-PLAN.md — Token security & binary verification: token-leak capture test, strings-based binary inspection, end-to-end protocol checkpoint (Wave 2)
 
 #### Plan 04-01: MCP Foundation (Wave 1)
 
