@@ -23,13 +23,17 @@ clean:
 	@echo "✓ Cleaned build artifacts"
 
 verify-static: build
-	@file $(BINARY_PATH) | grep -q "statically linked" && echo "✓ Binary is statically linked" || (echo "✗ Binary is NOT statically linked"; file $(BINARY_PATH))
+	@if file $(BINARY_PATH) | grep -q "statically linked"; then \
+		echo "✓ Binary is statically linked"; \
+	else \
+		echo "✗ Binary is NOT statically linked"; file $(BINARY_PATH); exit 1; \
+	fi
 
 verify-token: build
 	bash scripts/verify-no-token.sh
 
 deps:
 	@echo "Dependencies:"
-	@go list -deps ./cmd/$(BINARY_NAME) | grep -E "github.com|gofr"
+	@go list -deps ./cmd/$(BINARY_NAME) | grep "github.com"
 
 all: test build verify-static
