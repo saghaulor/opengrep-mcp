@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -11,15 +12,24 @@ import (
 	"github.com/security_reviewer/opengrep-mcp/internal/server"
 )
 
-// spyRunner is a test double that records whether RunScan was called.
+// spyRunner is a test double that records calls to RunScan and DumpAST.
+// It satisfies the server.Runner interface.
 type spyRunner struct {
-	called bool
-	result *schema.ScanResult
-	err    error
+	// RunScan tracking
+	called      bool
+	ruleYAMLArg string
+	result      *schema.ScanResult
+	err         error
+
+	// DumpAST tracking
+	dumpASTCalled bool
+	dumpASTResult string
+	dumpASTErr    error
 }
 
 func (s *spyRunner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, timeoutSecs int) (*schema.ScanResult, error) {
 	s.called = true
+	s.ruleYAMLArg = ruleYAML
 	if s.result != nil {
 		return s.result, s.err
 	}
@@ -28,6 +38,11 @@ func (s *spyRunner) RunScan(ctx context.Context, workspace, ruleYAML, tier strin
 
 func (s *spyRunner) Config() *config.RunnerConfig {
 	return &config.RunnerConfig{Backend: config.BackendOpengrep}
+}
+
+func (s *spyRunner) DumpAST(ctx context.Context, path, language string, timeoutSecs int) (string, error) {
+	s.dumpASTCalled = true
+	return s.dumpASTResult, s.dumpASTErr
 }
 
 // setupServer creates a connected in-process MCP server+client pair.
@@ -289,9 +304,9 @@ func TestMCPProtocol(t *testing.T) {
 func TestScanWithRuleResultShape(t *testing.T) {
 	expectedFindings := []schema.Finding{
 		{
-			RuleID:   "test-rule",
-			Message:  "found issue",
-			FilePath: "/src/test.go",
+			RuleID:    "test-rule",
+			Message:   "found issue",
+			FilePath:  "/src/test.go",
 			StartLine: 10,
 		},
 	}
@@ -334,6 +349,174 @@ func TestScanWithRuleResultShape(t *testing.T) {
 	if got.Findings[0].RuleID != "test-rule" {
 		t.Errorf("expected rule_id=test-rule, got %q", got.Findings[0].RuleID)
 	}
+}
+
+// TestScanDirectoryRoutesRules verifies that calling scan_directory with rules="p/owasp-top-ten"
+// results in RunScan being called with ruleYAML=="p/owasp-top-ten" (D-08/D-09).
+func TestScanDirectoryRoutesRules(t *testing.T) {
+	spy := &spyRunner{
+		result: &schema.ScanResult{Findings: []schema.Finding{}},
+	}
+	_, cs, cleanup := setupServer(t, spy)
+	defer cleanup()
+
+	const expectedRules = "p/owasp-top-ten"
+	const testPath = "/workspace/myproject"
+
+	ctx := context.Background()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "scan_directory",
+		Arguments: map[string]any{
+			"path":            testPath,
+			"rules":           expectedRules,
+			"tier":            "pro",
+			"timeout_seconds": 30,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		text := contentText(res)
+		t.Fatalf("unexpected error: %q", text)
+	}
+	if !spy.called {
+		t.Error("expected RunScan to be called for scan_directory with tier=pro")
+	}
+	if spy.ruleYAMLArg != expectedRules {
+		t.Errorf("expected ruleYAML=%q, got %q (D-08/D-09: Rules must route to ruleYAML)", expectedRules, spy.ruleYAMLArg)
+	}
+}
+
+// TestScanDirectoryInvalidTier verifies that tier="bogus" returns IsError=true and
+// RunScan is never called (tier gate applies to scan_directory as well).
+func TestScanDirectoryInvalidTier(t *testing.T) {
+	spy := &spyRunner{}
+	_, cs, cleanup := setupServer(t, spy)
+	defer cleanup()
+
+	ctx := context.Background()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "scan_directory",
+		Arguments: map[string]any{
+			"path":            "/workspace",
+			"rules":           "p/owasp-top-ten",
+			"tier":            "bogus",
+			"timeout_seconds": 30,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if !res.IsError {
+		t.Fatal("expected IsError=true for bogus tier on scan_directory")
+	}
+	if spy.called {
+		t.Error("RunScan should NOT be called when tier is invalid for scan_directory")
+	}
+}
+
+// TestScanFailureReturnsErrorResult verifies that when the spy runner returns a Go error,
+// the tool result has IsError=true and the text contains the error message (REQ-mcp-O9).
+// It also verifies the handler returns a nil Go error (RESEARCH Pitfall 3).
+func TestScanFailureReturnsErrorResult(t *testing.T) {
+	scanErr := errors.New("docker unavailable: connection refused")
+	spy := &spyRunner{err: scanErr}
+	_, cs, cleanup := setupServer(t, spy)
+	defer cleanup()
+
+	ctx := context.Background()
+	// Using scan_with_rule to test the shared error-return path
+	res, callErr := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "scan_with_rule",
+		Arguments: map[string]any{
+			"path":            "/src/test.go",
+			"rule":            "rule.yaml",
+			"tier":            "pro",
+			"timeout_seconds": 30,
+		},
+	})
+	// Pitfall 3: handler MUST NOT return a non-nil Go error — that becomes a JSON-RPC error
+	if callErr != nil {
+		t.Fatalf("handler returned a non-nil Go error (Pitfall 3): %v", callErr)
+	}
+	if !res.IsError {
+		t.Fatal("expected IsError=true when runner returns error (REQ-mcp-O9)")
+	}
+	text := contentText(res)
+	if !contains(text, "docker unavailable") {
+		t.Errorf("expected error text to contain runner error message, got: %q", text)
+	}
+}
+
+// TestGetASTInvokesDumpAST verifies that get_ast calls DumpAST on the runner and returns
+// its result verbatim as TextContent. Also verifies empty language returns IsError=true.
+func TestGetASTInvokesDumpAST(t *testing.T) {
+	const astJSON = `{"Pr":{"type":"Module","body":[]}}`
+
+	t.Run("valid language returns AST JSON verbatim", func(t *testing.T) {
+		spy := &spyRunner{dumpASTResult: astJSON}
+		_, cs, cleanup := setupServer(t, spy)
+		defer cleanup()
+
+		ctx := context.Background()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name: "get_ast",
+			Arguments: map[string]any{
+				"path":            "/workspace/main.py",
+				"language":        "python",
+				"tier":            "pro",
+				"timeout_seconds": 30,
+			},
+		})
+		if err != nil {
+			t.Fatalf("CallTool: %v", err)
+		}
+		if res.IsError {
+			t.Fatalf("unexpected error: %q", contentText(res))
+		}
+		if !spy.dumpASTCalled {
+			t.Error("expected DumpAST to be called for get_ast with valid language")
+		}
+		text := contentText(res)
+		if text != astJSON {
+			t.Errorf("expected AST JSON verbatim, got: %q", text)
+		}
+	})
+
+	t.Run("empty language returns IsError", func(t *testing.T) {
+		spy := &spyRunner{}
+		_, cs, cleanup := setupServer(t, spy)
+		defer cleanup()
+
+		ctx := context.Background()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name: "get_ast",
+			Arguments: map[string]any{
+				"path":            "/workspace/main.py",
+				"language":        "",
+				"tier":            "pro",
+				"timeout_seconds": 30,
+			},
+		})
+		if err != nil {
+			t.Fatalf("CallTool: %v", err)
+		}
+		if !res.IsError {
+			t.Fatal("expected IsError=true for empty language on get_ast")
+		}
+	})
+}
+
+// contentText extracts all TextContent from a CallToolResult and concatenates them.
+func contentText(res *mcp.CallToolResult) string {
+	text := ""
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text += tc.Text
+		}
+	}
+	return text
 }
 
 // contains is a helper to check if s contains substr (case-insensitive not needed here).
