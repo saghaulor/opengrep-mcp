@@ -1,4 +1,4 @@
-.PHONY: build test test-short install clean verify-static deps all
+.PHONY: build test test-short install clean verify-static verify-token deps all
 
 BINARY_NAME=opengrep-mcp
 BINARY_PATH=bin/$(BINARY_NAME)
@@ -24,6 +24,9 @@ clean:
 
 verify-static: build
 	@file $(BINARY_PATH) | grep -q "statically linked" && echo "✓ Binary is statically linked" || (echo "✗ Binary is NOT statically linked"; file $(BINARY_PATH))
+
+verify-token: build
+	bash scripts/verify-no-token.sh
 
 deps:
 	@echo "Dependencies:"
