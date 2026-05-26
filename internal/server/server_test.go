@@ -154,16 +154,9 @@ func TestInvalidTier(t *testing.T) {
 			if text == "" {
 				t.Fatal("expected text content, got empty")
 			}
-			// The error message must reference "tier" and "pro"
-			found := false
-			for _, kw := range []string{"tier", "pro"} {
-				if contains(text, kw) {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Errorf("error text %q does not mention 'tier' or 'pro'", text)
+			// The error message must reference BOTH "tier" AND "pro"
+			if !contains(text, "tier") || !contains(text, "pro") {
+				t.Errorf("error text %q must mention both 'tier' and 'pro'", text)
 			}
 		})
 	}
