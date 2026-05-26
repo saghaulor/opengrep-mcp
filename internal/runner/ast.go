@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"github.com/security_reviewer/opengrep-mcp/internal/config"
 )
@@ -44,6 +43,10 @@ func buildDumpASTArgs(cfg *config.RunnerConfig, dir, filename, language string) 
 //   - Token NOT passed on command line or env — T-04-05
 //   - Context timeout enforced — T-04-06
 //
+// Timeout ownership: the caller (server handler) is responsible for arming the deadline
+// on ctx before calling DumpAST. DumpAST does NOT create a second WithTimeout (WR-01).
+// The timeoutSecs parameter is retained for interface compatibility but is not used here.
+//
 // Errors:
 //   - Empty language: returns error before any Docker call (RESEARCH Pitfall 5)
 //   - Context expiry: returns "ast dump timeout exceeded" (REQ-mcp-O7 parity)
@@ -63,20 +66,16 @@ func (r *Runner) DumpAST(ctx context.Context, path, language string, timeoutSecs
 		return "", fmt.Errorf("invalid_request: path %q does not contain a valid filename", path)
 	}
 
-	// Default timeout to 60s when caller omits or provides non-positive value (REQ-mcp-O15 parity)
-	if timeoutSecs <= 0 {
-		timeoutSecs = 60
-	}
-
-	dumpCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSecs)*time.Second)
-	defer cancel()
-
+	// WR-01: Do NOT create a second context.WithTimeout here. The server handler
+	// already arms a deadline on ctx before calling DumpAST; a second WithTimeout
+	// would never fire (the outer deadline always wins) and makes the contract
+	// inconsistent. Use ctx directly.
 	argv := buildDumpASTArgs(r.cfg, dir, filename, language)
-	cmd := exec.CommandContext(dumpCtx, "docker", argv...)
+	cmd := exec.CommandContext(ctx, "docker", argv...)
 
 	output, err := cmd.Output()
 	if err != nil {
-		if dumpCtx.Err() == context.DeadlineExceeded {
+		if ctx.Err() == context.DeadlineExceeded {
 			return "", fmt.Errorf("ast dump timeout exceeded")
 		}
 		if exitErr, ok := err.(*exec.ExitError); ok {
