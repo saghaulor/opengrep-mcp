@@ -7,6 +7,7 @@ import (
 	"github.com/security_reviewer/opengrep-mcp/internal/schema"
 )
 
+
 // SemgrepOutput represents the JSON output from Semgrep
 type SemgrepOutput struct {
 	Results []SemgrepResult `json:"results"`
@@ -30,10 +31,10 @@ type SemgrepPosition struct {
 
 // SemgrepExtra contains the message and other metadata
 type SemgrepExtra struct {
-	Message       string        `json:"message"`
-	Severity      string        `json:"severity"`
-	Fingerprint   string        `json:"fingerprint"`
-	DataflowTrace []interface{} `json:"dataflow_trace"`
+	Message       string             `json:"message"`
+	Severity      string             `json:"severity"`
+	Fingerprint   string             `json:"fingerprint"`
+	DataflowTrace []json.RawMessage  `json:"dataflow_trace"`
 }
 
 // SemgrepError represents an error from Semgrep
