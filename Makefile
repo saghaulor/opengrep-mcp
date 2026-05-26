@@ -2,6 +2,7 @@
 
 BINARY_NAME=opengrep-mcp
 BINARY_PATH=bin/$(BINARY_NAME)
+INSTALL_PATH=$(HOME)/code/security_reviewer/.claude/hooks/bin/$(BINARY_NAME)
 
 build:
 	@mkdir -p bin
@@ -15,8 +16,9 @@ test-short:
 	go test ./... -short -v
 
 install: build
-	CGO_ENABLED=0 go build -o $(HOME)/.claude/hooks/bin/$(BINARY_NAME) ./cmd/$(BINARY_NAME)
-	@echo "✓ Installed to $(HOME)/.claude/hooks/bin/$(BINARY_NAME)"
+	@mkdir -p $(dir $(INSTALL_PATH))
+	cp $(BINARY_PATH) $(INSTALL_PATH)
+	@echo "✓ Installed to $(INSTALL_PATH)"
 
 clean:
 	rm -rf bin/

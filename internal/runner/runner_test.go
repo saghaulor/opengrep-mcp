@@ -132,14 +132,13 @@ func TestTokenNotLogged(t *testing.T) {
   languages: [python]
   severity: INFO`
 
-	result, err := runner.RunScan(ctx, workspace, rule, "pro", 30)
+	_, err = runner.RunScan(ctx, workspace, rule, "pro", 30)
 
-	// The token should never appear in the output
-	// If Semgrep execution succeeds or fails, token must not leak
-	if result != nil && result.Error != "" {
-		if Contains(result.Error, testToken) {
-			t.Fatalf("token leaked in error message: %s", result.Error)
-		}
+	// The token should never appear in the output.
+	// Errors surface via Go's error return (and then as MCP IsError results),
+	// not via ScanResult fields — so check the error string instead.
+	if err != nil && Contains(err.Error(), testToken) {
+		t.Fatalf("token leaked in error message: %s", err.Error())
 	}
 
 	// Note: In real Docker integration, we would capture actual stdout/stderr

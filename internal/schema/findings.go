@@ -17,5 +17,4 @@ type Finding struct {
 // ScanResult is the normalized output shape from opengrep-mcp
 type ScanResult struct {
 	Findings []Finding `json:"findings"`
-	Error    string    `json:"error,omitempty"`
 }
