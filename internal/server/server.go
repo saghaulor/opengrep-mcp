@@ -16,10 +16,11 @@ import (
 	"github.com/security_reviewer/opengrep-mcp/internal/schema"
 )
 
-// Runner is the interface that the tool handlers use to execute scans.
-// *runner.Runner already satisfies this interface.
+// Runner is the interface that the tool handlers use to execute scans and AST dumps.
+// *runner.Runner already satisfies this interface after plan 04-02 (DumpAST added).
 type Runner interface {
 	RunScan(ctx context.Context, workspace, ruleYAML, tier string, timeoutSecs int) (*schema.ScanResult, error)
+	DumpAST(ctx context.Context, path, language string, timeoutSecs int) (string, error)
 	Config() *config.RunnerConfig
 }
 
@@ -66,15 +67,49 @@ func RegisterTools(s *mcp.Server, r Runner) error {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "scan_directory",
-		Description: "Scan a directory with a semgrep ruleset. Tier must be 'pro'. Handler body wired in plan 04-02.",
+		Description: "Scan a directory with a semgrep ruleset. Rules field is required. Tier must be 'pro'.",
 	}, makeScanDirectoryHandler(r))
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_ast",
-		Description: "Dump the AST of a source file using semgrep --dump-ast --json. Tier must be 'pro'. Handler body wired in plan 04-02.",
+		Description: "Dump the AST of a source file using semgrep --dump-ast --json. Language field is required. Tier must be 'pro'.",
 	}, makeGetASTHandler(r))
 
 	return nil
+}
+
+// resolveTimeout returns timeoutSecs when positive, otherwise the defaultTimeout.
+// Centralises the default-timeout logic shared by all three handlers (REQ-mcp-O15).
+func resolveTimeout(timeoutSecs int) int {
+	if timeoutSecs <= 0 {
+		return defaultTimeout
+	}
+	return timeoutSecs
+}
+
+// scanResultToText marshals a *schema.ScanResult to JSON and wraps it in a TextContent
+// CallToolResult. Returns an IsError result if marshalling fails.
+func scanResultToText(result *schema.ScanResult) *mcp.CallToolResult {
+	jsonBytes, err := json.Marshal(result)
+	if err != nil {
+		return errorResult(fmt.Sprintf("serialization_error: %s", err.Error()))
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: string(jsonBytes)},
+		},
+	}
+}
+
+// errorResult creates a CallToolResult with IsError=true and the given message as TextContent.
+// Use for all business-logic failures (RESEARCH Pitfall 3: never return a non-nil Go error).
+func errorResult(msg string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		IsError: true,
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: msg},
+		},
+	}
 }
 
 // makeScanWithRuleHandler returns the scan_with_rule tool handler closed over runner r.
@@ -82,97 +117,82 @@ func makeScanWithRuleHandler(r Runner) func(context.Context, *mcp.CallToolReques
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in ScanWithRuleInput) (*mcp.CallToolResult, any, error) {
 		// T-04-01: Tier validation BEFORE any runner call (REQ-mcp-O3/O4)
 		if in.Tier != "pro" {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{
-					&mcp.TextContent{Text: errTierText},
-				},
-			}, nil, nil
+			return errorResult(errTierText), nil, nil
 		}
 
-		// Apply default timeout when caller omits or provides non-positive value (REQ-mcp-O15)
-		timeoutSecs := in.TimeoutSeconds
-		if timeoutSecs <= 0 {
-			timeoutSecs = defaultTimeout
-		}
+		timeout := resolveTimeout(in.TimeoutSeconds)
 
 		// T-04-03: Wrap scan in context with timeout to prevent hung scans blocking stdio loop
-		scanCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSecs)*time.Second)
+		scanCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 		defer cancel()
 
-		result, err := r.RunScan(scanCtx, in.Path, in.Rule, in.Tier, timeoutSecs)
+		result, err := r.RunScan(scanCtx, in.Path, in.Rule, in.Tier, timeout)
 		if err != nil {
 			// Business-logic error: return as MCP tool error, NOT a Go error return
 			// (RESEARCH Pitfall 3: non-nil Go error becomes a JSON-RPC protocol error)
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{
-					&mcp.TextContent{Text: fmt.Sprintf("scan_error: %s", err.Error())},
-				},
-			}, nil, nil
+			return errorResult(fmt.Sprintf("scan_error: %s", err.Error())), nil, nil
 		}
 
-		jsonBytes, err := json.Marshal(result)
-		if err != nil {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{
-					&mcp.TextContent{Text: fmt.Sprintf("serialization_error: %s", err.Error())},
-				},
-			}, nil, nil
-		}
-
-		return &mcp.CallToolResult{
-			Content: []mcp.Content{
-				&mcp.TextContent{Text: string(jsonBytes)},
-			},
-		}, nil, nil
+		return scanResultToText(result), nil, nil
 	}
 }
 
 // makeScanDirectoryHandler returns the scan_directory tool handler.
-// Tier validation is final; full Docker body is wired in plan 04-02.
-func makeScanDirectoryHandler(_ Runner) func(context.Context, *mcp.CallToolRequest, ScanDirectoryInput) (*mcp.CallToolResult, any, error) {
-	return func(_ context.Context, _ *mcp.CallToolRequest, in ScanDirectoryInput) (*mcp.CallToolResult, any, error) {
+// Passes in.Rules as the ruleYAML argument to RunScan (D-08/D-09).
+// No --config auto fallback (RESEARCH Pitfall 4: silently runs with no rules).
+func makeScanDirectoryHandler(r Runner) func(context.Context, *mcp.CallToolRequest, ScanDirectoryInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in ScanDirectoryInput) (*mcp.CallToolResult, any, error) {
 		// T-04-01: Tier validation BEFORE any downstream call (REQ-mcp-O3/O4)
 		if in.Tier != "pro" {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{
-					&mcp.TextContent{Text: errTierText},
-				},
-			}, nil, nil
+			return errorResult(errTierText), nil, nil
 		}
 
-		// Stub: full Docker body wired in plan 04-02
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{
-				&mcp.TextContent{Text: "not_implemented: scan_directory body wired in plan 04-02"},
-			},
-		}, nil, nil
+		timeout := resolveTimeout(in.TimeoutSeconds)
+
+		// T-04-06: Wrap in context with timeout (T-04-03 parity for scan_directory)
+		scanCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		defer cancel()
+
+		// D-09: pass in.Rules as ruleYAML — no default, no --config auto (D-08/Pitfall 4)
+		result, err := r.RunScan(scanCtx, in.Path, in.Rules, in.Tier, timeout)
+		if err != nil {
+			return errorResult(fmt.Sprintf("scan_error: %s", err.Error())), nil, nil
+		}
+
+		return scanResultToText(result), nil, nil
 	}
 }
 
 // makeGetASTHandler returns the get_ast tool handler.
-// Tier validation is final; full Docker body is wired in plan 04-02.
-func makeGetASTHandler(_ Runner) func(context.Context, *mcp.CallToolRequest, GetASTInput) (*mcp.CallToolResult, any, error) {
-	return func(_ context.Context, _ *mcp.CallToolRequest, in GetASTInput) (*mcp.CallToolResult, any, error) {
+// Calls r.DumpAST and returns the raw AST JSON string verbatim as TextContent.
+// Language is required (D-06/Pitfall 5); empty language returns IsError before DumpAST call.
+func makeGetASTHandler(r Runner) func(context.Context, *mcp.CallToolRequest, GetASTInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in GetASTInput) (*mcp.CallToolResult, any, error) {
 		// T-04-01: Tier validation BEFORE any downstream call (REQ-mcp-O3/O4)
 		if in.Tier != "pro" {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{
-					&mcp.TextContent{Text: errTierText},
-				},
-			}, nil, nil
+			return errorResult(errTierText), nil, nil
 		}
 
-		// Stub: full Docker body wired in plan 04-02
+		// Pitfall 5: language is required for get_ast — check before any runner call
+		if in.Language == "" {
+			return errorResult("invalid_request: language is required for get_ast"), nil, nil
+		}
+
+		timeout := resolveTimeout(in.TimeoutSeconds)
+
+		// T-04-06: Wrap in context with timeout
+		astCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		defer cancel()
+
+		// DumpAST returns raw AST JSON verbatim — do NOT re-marshal (RESEARCH)
+		astJSON, err := r.DumpAST(astCtx, in.Path, in.Language, timeout)
+		if err != nil {
+			return errorResult(fmt.Sprintf("ast_error: %s", err.Error())), nil, nil
+		}
+
 		return &mcp.CallToolResult{
-			IsError: true,
 			Content: []mcp.Content{
-				&mcp.TextContent{Text: "not_implemented: get_ast body wired in plan 04-02"},
+				&mcp.TextContent{Text: astJSON},
 			},
 		}, nil, nil
 	}
