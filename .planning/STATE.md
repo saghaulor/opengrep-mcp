@@ -7,7 +7,7 @@
 - **Name:** opengrep-mcp
 - **Type:** Go library/service — Semgrep MCP Server
 - **Language:** Go 1.21+
-- **Status:** Phase 4 planned (3 plans, 2 waves) — Ready to execute. Plans replace Gofr-era stubs with real MCP SDK (go-sdk v1.4.0, stdio transport).
+- **Status:** Phase 4 in progress (3 plans, 2 waves) — Plan 04-01 complete. Wave 2 (04-02, 04-03) in progress. MCP SDK added, tool registration and stdio transport working.
 
 ### What Is Actually Built (Honest Assessment as of 2026-05-25)
 
