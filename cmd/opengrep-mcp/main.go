@@ -1,61 +1,53 @@
 package main
 
 import (
+	"context"
 	"log"
-	"net/http"
 	"os"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/security_reviewer/opengrep-mcp/internal/config"
 	"github.com/security_reviewer/opengrep-mcp/internal/runner"
 	"github.com/security_reviewer/opengrep-mcp/internal/server"
 )
 
 func main() {
-	// Phase 5: Backend selection from SAST_ENGINE environment variable (per D-10)
-	// Default: opengrep (open-source, free, forward-looking choice)
-	// Alternatives: semgrep-pro (commercial)
+	// T-04-02: Route all log output to stderr — stdout is the MCP JSON-RPC wire protocol.
+	// This must be the FIRST statement to prevent any stray log output from corrupting
+	// the MCP wire before log.SetOutput is called. (RESEARCH Pitfall 1)
+	log.SetOutput(os.Stderr)
+
+	// Backend selection from SAST_ENGINE env var (Phase 5, D-18).
+	// Default: opengrep (open-source, forward-looking).
 	backendStr := os.Getenv("SAST_ENGINE")
 	if backendStr == "" {
-		backendStr = "opengrep" // Default: opengrep (open-source, free, forward-looking)
+		backendStr = "opengrep"
 	}
-
 	backend := config.Backend(backendStr)
 	if err := backend.Validate(); err != nil {
 		log.Fatalf("invalid SAST_ENGINE: %v", err)
 	}
 
-	// Read token from environment at startup (REQ-mcp-O8)
-	// Token is read once and passed to all scan requests
-	// Only required for Semgrep Pro backend; ignored for opengrep
+	// Read token from environment at startup (REQ-mcp-O10).
+	// Token is never re-read per-request; stored immutably in RunnerConfig.
 	token := os.Getenv("SEMGREP_APP_TOKEN")
 	if backend == config.BackendSemgrepPro && token == "" {
-		log.Println("WARNING: SEMGREP_APP_TOKEN not set. Semgrep Pro scans will fail.")
+		log.Println("WARNING: SEMGREP_APP_TOKEN not set for semgrep-pro backend")
 	}
 
-	// Create runner with backend config (Phase 5: backend-aware)
-	runnerCfg := &config.RunnerConfig{
+	r := runner.NewRunnerWithConfig(&config.RunnerConfig{
 		Backend: backend,
 		Token:   token,
-	}
-	r := runner.NewRunnerWithConfig(runnerCfg)
-
-	// Create MCP server with runner context
-	srv := server.NewServerWithRunner(r)
-
-	// Register tools
-	if err := server.RegisterTools(srv); err != nil {
-		log.Fatalf("failed to register tools: %v", err)
-	}
-
-	// Health endpoint
-	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status": "ok"}`))
 	})
 
-	log.Printf("opengrep-mcp server listening on :8000 (backend: %s)", backend)
-	if err := http.ListenAndServe(":8000", nil); err != nil {
-		log.Fatalf("server error: %v", err)
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "opengrep-mcp", Version: "v1.0.0"}, nil)
+	if err := server.RegisterTools(mcpServer, r); err != nil {
+		log.Fatal(err)
+	}
+
+	// Run MCP server over stdio transport (D-03: Claude spawns this binary as a subprocess).
+	// StdioTransport reads JSON-RPC from os.Stdin and writes to os.Stdout.
+	if err := mcpServer.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+		log.Fatal(err)
 	}
 }

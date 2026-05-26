@@ -70,7 +70,7 @@ func ParseAndNormalize(rawJSON string) ([]schema.Finding, error) {
 		for _, e := range output.Errors {
 			errMsg += fmt.Sprintf("[%d] %s ", e.Code, e.Message)
 		}
-		return nil, fmt.Errorf(errMsg)
+		return nil, fmt.Errorf("%s", errMsg)
 	}
 
 	// Map results to normalized findings (selective field mapping per D-15)

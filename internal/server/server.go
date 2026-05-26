@@ -1,164 +1,179 @@
+// Package server implements MCP tool registration and handler logic for opengrep-mcp.
+//
+// This package registers three MCP tools (scan_with_rule, scan_directory, get_ast)
+// using the official github.com/modelcontextprotocol/go-sdk. Each handler validates
+// tier before touching any downstream runner (REQ-mcp-O3/O4).
 package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
-	"github.com/security_reviewer/opengrep-mcp/internal/runner"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/security_reviewer/opengrep-mcp/internal/config"
 	"github.com/security_reviewer/opengrep-mcp/internal/schema"
 )
 
-// ScanWithRuleInput defines input for scan_with_rule tool
+// Runner is the interface that the tool handlers use to execute scans.
+// *runner.Runner already satisfies this interface.
+type Runner interface {
+	RunScan(ctx context.Context, workspace, ruleYAML, tier string, timeoutSecs int) (*schema.ScanResult, error)
+	Config() *config.RunnerConfig
+}
+
+// ScanWithRuleInput defines the typed input for the scan_with_rule tool.
+// The SDK reflects struct tags to generate JSON schema automatically.
 type ScanWithRuleInput struct {
-	Path           string `json:"path"`
-	Rule           string `json:"rule"`
-	Tier           string `json:"tier"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
+	Path           string `json:"path"            jsonschema:"path to file or directory to scan"`
+	Rule           string `json:"rule"            jsonschema:"semgrep rule YAML string or local file path"`
+	Tier           string `json:"tier"            jsonschema:"scan tier, must be 'pro'"`
+	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"timeout in seconds (default 60 when omitted or <= 0)"`
 }
 
-// ScanDirectoryInput defines input for scan_directory tool
+// ScanDirectoryInput defines the typed input for the scan_directory tool.
+// Rules is REQUIRED per D-08: caller must supply a ruleset.
 type ScanDirectoryInput struct {
-	Path           string `json:"path"`
-	Tier           string `json:"tier"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
+	Path           string `json:"path"            jsonschema:"directory path to scan"`
+	Rules          string `json:"rules"           jsonschema:"semgrep ruleset: registry shorthand (p/owasp-top-ten) or local YAML path"`
+	Tier           string `json:"tier"            jsonschema:"scan tier, must be 'pro'"`
+	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"timeout in seconds (default 60 when omitted or <= 0)"`
 }
 
-// GetASTInput defines input for get_ast tool
+// GetASTInput defines the typed input for the get_ast tool.
+// Language is REQUIRED per D-06/Pitfall 5 to avoid auto-detection ambiguity.
 type GetASTInput struct {
-	Path           string `json:"path"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
+	Path           string `json:"path"            jsonschema:"path to source file to dump AST for"`
+	Language       string `json:"language"        jsonschema:"language hint: python, go, javascript, java, etc."`
+	Tier           string `json:"tier"            jsonschema:"scan tier, must be 'pro'"`
+	TimeoutSeconds int    `json:"timeout_seconds" jsonschema:"timeout in seconds (default 60 when omitted or <= 0)"`
 }
 
-// Tool represents an MCP tool
-type Tool struct {
-	Name        string
-	Description string
-	InputSchema interface{}
-}
+// defaultTimeout is the fallback timeout when the caller provides 0 or negative value.
+const defaultTimeout = 60
 
-// Server represents the MCP server
-type Server struct {
-	tools  []Tool
-	runner *runner.Runner
-}
+// errTierText is the error message returned for invalid tier values.
+const errTierText = "invalid_request: tier must be 'pro'"
 
-// NewServer creates a new MCP server
-func NewServer() *Server {
-	return &Server{
-		tools:  make([]Tool, 0),
-		runner: nil,
-	}
-}
-
-// NewServerWithRunner creates a new MCP server with a runner
-func NewServerWithRunner(r *runner.Runner) *Server {
-	return &Server{
-		tools:  make([]Tool, 0),
-		runner: r,
-	}
-}
-
-// ListTools returns all registered tools
-func (s *Server) ListTools() []Tool {
-	return s.tools
-}
-
-// ValidateTier checks if tier is valid (only 'pro' allowed in v1)
-func (s *Server) ValidateTier(tier string) error {
-	if tier != "pro" {
-		return ErrInvalidTier
-	}
-	return nil
-}
-
-// RegisterTools registers all three MCP tools
-func RegisterTools(s *Server) error {
-	// scan_with_rule tool
-	s.tools = append(s.tools, Tool{
+// RegisterTools registers all three MCP tools on the provided server.
+// It must be called before server.Run or server.Connect.
+func RegisterTools(s *mcp.Server, r Runner) error {
+	mcp.AddTool(s, &mcp.Tool{
 		Name:        "scan_with_rule",
-		Description: "Scan a file with a specific Semgrep rule",
-		InputSchema: map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"path":            map[string]string{"type": "string"},
-				"rule":            map[string]string{"type": "string"},
-				"tier":            map[string]string{"type": "string"},
-				"timeout_seconds": map[string]string{"type": "integer"},
-			},
-			"required": []string{"path", "rule", "tier", "timeout_seconds"},
-		},
-	})
+		Description: "Scan a file or directory with a specific Semgrep/opengrep rule YAML. Tier must be 'pro'.",
+	}, makeScanWithRuleHandler(r))
 
-	// scan_directory tool
-	s.tools = append(s.tools, Tool{
+	mcp.AddTool(s, &mcp.Tool{
 		Name:        "scan_directory",
-		Description: "Scan a directory with Semgrep",
-		InputSchema: map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"path":            map[string]string{"type": "string"},
-				"tier":            map[string]string{"type": "string"},
-				"timeout_seconds": map[string]string{"type": "integer"},
-			},
-			"required": []string{"path", "tier", "timeout_seconds"},
-		},
-	})
+		Description: "Scan a directory with a semgrep ruleset. Tier must be 'pro'. Handler body wired in plan 04-02.",
+	}, makeScanDirectoryHandler(r))
 
-	// get_ast tool
-	s.tools = append(s.tools, Tool{
+	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_ast",
-		Description: "Get AST for a file",
-		InputSchema: map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"path":            map[string]string{"type": "string"},
-				"timeout_seconds": map[string]string{"type": "integer"},
+		Description: "Dump the AST of a source file using semgrep --dump-ast --json. Tier must be 'pro'. Handler body wired in plan 04-02.",
+	}, makeGetASTHandler(r))
+
+	return nil
+}
+
+// makeScanWithRuleHandler returns the scan_with_rule tool handler closed over runner r.
+func makeScanWithRuleHandler(r Runner) func(context.Context, *mcp.CallToolRequest, ScanWithRuleInput) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in ScanWithRuleInput) (*mcp.CallToolResult, any, error) {
+		// T-04-01: Tier validation BEFORE any runner call (REQ-mcp-O3/O4)
+		if in.Tier != "pro" {
+			return &mcp.CallToolResult{
+				IsError: true,
+				Content: []mcp.Content{
+					&mcp.TextContent{Text: errTierText},
+				},
+			}, nil, nil
+		}
+
+		// Apply default timeout when caller omits or provides non-positive value (REQ-mcp-O15)
+		timeoutSecs := in.TimeoutSeconds
+		if timeoutSecs <= 0 {
+			timeoutSecs = defaultTimeout
+		}
+
+		// T-04-03: Wrap scan in context with timeout to prevent hung scans blocking stdio loop
+		scanCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSecs)*time.Second)
+		defer cancel()
+
+		result, err := r.RunScan(scanCtx, in.Path, in.Rule, in.Tier, timeoutSecs)
+		if err != nil {
+			// Business-logic error: return as MCP tool error, NOT a Go error return
+			// (RESEARCH Pitfall 3: non-nil Go error becomes a JSON-RPC protocol error)
+			return &mcp.CallToolResult{
+				IsError: true,
+				Content: []mcp.Content{
+					&mcp.TextContent{Text: fmt.Sprintf("scan_error: %s", err.Error())},
+				},
+			}, nil, nil
+		}
+
+		jsonBytes, err := json.Marshal(result)
+		if err != nil {
+			return &mcp.CallToolResult{
+				IsError: true,
+				Content: []mcp.Content{
+					&mcp.TextContent{Text: fmt.Sprintf("serialization_error: %s", err.Error())},
+				},
+			}, nil, nil
+		}
+
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: string(jsonBytes)},
 			},
-			"required": []string{"path", "timeout_seconds"},
-		},
-	})
-
-	return nil
-}
-
-// ScanWithRule handler for scan_with_rule tool
-func (s *Server) ScanWithRule(input ScanWithRuleInput) (*schema.ScanResult, error) {
-	// Validate tier
-	if err := s.ValidateTier(input.Tier); err != nil {
-		return nil, err
+		}, nil, nil
 	}
+}
 
-	// If no runner configured, return error
-	if s.runner == nil {
-		return nil, fmt.Errorf("runner not configured")
+// makeScanDirectoryHandler returns the scan_directory tool handler.
+// Tier validation is final; full Docker body is wired in plan 04-02.
+func makeScanDirectoryHandler(_ Runner) func(context.Context, *mcp.CallToolRequest, ScanDirectoryInput) (*mcp.CallToolResult, any, error) {
+	return func(_ context.Context, _ *mcp.CallToolRequest, in ScanDirectoryInput) (*mcp.CallToolResult, any, error) {
+		// T-04-01: Tier validation BEFORE any downstream call (REQ-mcp-O3/O4)
+		if in.Tier != "pro" {
+			return &mcp.CallToolResult{
+				IsError: true,
+				Content: []mcp.Content{
+					&mcp.TextContent{Text: errTierText},
+				},
+			}, nil, nil
+		}
+
+		// Stub: full Docker body wired in plan 04-02
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: "not_implemented: scan_directory body wired in plan 04-02"},
+			},
+		}, nil, nil
 	}
+}
 
-	// Create context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(input.TimeoutSeconds)*time.Second)
-	defer cancel()
+// makeGetASTHandler returns the get_ast tool handler.
+// Tier validation is final; full Docker body is wired in plan 04-02.
+func makeGetASTHandler(_ Runner) func(context.Context, *mcp.CallToolRequest, GetASTInput) (*mcp.CallToolResult, any, error) {
+	return func(_ context.Context, _ *mcp.CallToolRequest, in GetASTInput) (*mcp.CallToolResult, any, error) {
+		// T-04-01: Tier validation BEFORE any downstream call (REQ-mcp-O3/O4)
+		if in.Tier != "pro" {
+			return &mcp.CallToolResult{
+				IsError: true,
+				Content: []mcp.Content{
+					&mcp.TextContent{Text: errTierText},
+				},
+			}, nil, nil
+		}
 
-	// Run scan
-	result, err := s.runner.RunScan(ctx, input.Path, input.Rule, input.Tier, input.TimeoutSeconds)
-	if err != nil {
-		// Return error in ScanResult structure
-		return &schema.ScanResult{
-			Error: fmt.Sprintf("scan failed: %v", err),
-		}, nil
+		// Stub: full Docker body wired in plan 04-02
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: "not_implemented: get_ast body wired in plan 04-02"},
+			},
+		}, nil, nil
 	}
-
-	return result, nil
 }
-
-// ScanDirectory handler for scan_directory tool
-func (s *Server) ScanDirectory(input ScanDirectoryInput) error {
-	return s.ValidateTier(input.Tier)
-}
-
-// GetAST handler for get_ast tool
-func (s *Server) GetAST(input GetASTInput) error {
-	return nil
-}
-
-// ErrInvalidTier error for invalid tier values
-var ErrInvalidTier = fmt.Errorf("invalid_request: tier must be 'pro'")
