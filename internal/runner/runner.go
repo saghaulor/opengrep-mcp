@@ -8,7 +8,7 @@
 // Token Security Architecture (REQ-mcp-O8):
 // - Token is read once at server startup from SEMGREP_APP_TOKEN environment variable
 // - Token is stored in RunnerConfig and never modified or re-read per-request
-// - Token is passed to Docker containers via -e flag (environment variable, not CLI arg)
+// - Token is passed to Docker containers via cmd.Env + "-e SEMGREP_APP_TOKEN" (no value in argv)
 // - Token is only passed for Semgrep Pro backend; opengrep backend ignores token
 // - Token never appears in stdout, stderr, or error messages
 // - All Docker commands are executed via exec.CommandContext with timeout support
@@ -106,9 +106,11 @@ func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, 
 	}
 
 	// Phase 5: Only pass token for Semgrep Pro (opengrep ignores credentials)
-	// Token passed via -e flag (D-12: environment variable, not command line to avoid ps leakage)
+	// Token is passed via the subprocess's inherited environment, NOT as a -e KEY=VALUE CLI arg.
+	// Using "-e SEMGREP_APP_TOKEN" (no value) tells Docker to read the variable from the caller's
+	// environment — this keeps the secret out of the docker process argv (ps-safe). D-12/REQ-mcp-O8.
 	if r.cfg.Backend == config.BackendSemgrepPro {
-		dockerArgs = append(dockerArgs, "-e", fmt.Sprintf("SEMGREP_APP_TOKEN=%s", r.cfg.Token))
+		dockerArgs = append(dockerArgs, "-e", "SEMGREP_APP_TOKEN")
 	}
 
 	// Add image and semgrep command (Phase 5: backend-aware image selection)
@@ -118,6 +120,13 @@ func (r *Runner) RunScan(ctx context.Context, workspace, ruleYAML, tier string, 
 	)
 
 	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
+
+	// Inherit caller environment and inject the token only for Semgrep Pro.
+	// The docker arg above is "-e SEMGREP_APP_TOKEN" (no value), so Docker reads it
+	// from this process's env — the token never appears in the docker argv. REQ-mcp-O8.
+	if r.cfg.Backend == config.BackendSemgrepPro {
+		cmd.Env = append(os.Environ(), fmt.Sprintf("SEMGREP_APP_TOKEN=%s", r.cfg.Token))
+	}
 
 	// CRITICAL (REQ-mcp-O8): Token is passed via Docker environment variable only.
 	// It is NOT included in error messages, logs, or stdout/stderr output.
