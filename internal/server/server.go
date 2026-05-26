@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -53,6 +55,28 @@ type GetASTInput struct {
 
 // defaultTimeout is the fallback timeout when the caller provides 0 or negative value.
 const defaultTimeout = 60
+
+// deniedPrefixes lists host path prefixes that must never be mounted into a container.
+var deniedPrefixes = []string{"/proc", "/sys", "/dev"}
+
+// validatePath rejects paths that are unsafe to mount as Docker volumes.
+// Rules: must be absolute, must not traverse up with "..", must not start with
+// a denied kernel/device prefix.
+func validatePath(p string) error {
+	if strings.Contains(p, "..") {
+		return fmt.Errorf("invalid_request: path must not contain '..': %q", p)
+	}
+	cleaned := filepath.Clean(p)
+	if !filepath.IsAbs(cleaned) {
+		return fmt.Errorf("invalid_request: path must be absolute, got %q", p)
+	}
+	for _, prefix := range deniedPrefixes {
+		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
+			return fmt.Errorf("invalid_request: path %q is not allowed", p)
+		}
+	}
+	return nil
+}
 
 // errTierText is the error message returned for invalid tier values.
 const errTierText = "invalid_request: tier must be 'pro'"
@@ -120,6 +144,11 @@ func makeScanWithRuleHandler(r Runner) func(context.Context, *mcp.CallToolReques
 			return errorResult(errTierText), nil, nil
 		}
 
+		// CR-02: Validate path before it is used in a Docker volume mount.
+		if err := validatePath(in.Path); err != nil {
+			return errorResult(err.Error()), nil, nil
+		}
+
 		timeout := resolveTimeout(in.TimeoutSeconds)
 
 		// T-04-03: Wrap scan in context with timeout to prevent hung scans blocking stdio loop
@@ -145,6 +174,11 @@ func makeScanDirectoryHandler(r Runner) func(context.Context, *mcp.CallToolReque
 		// T-04-01: Tier validation BEFORE any downstream call (REQ-mcp-O3/O4)
 		if in.Tier != "pro" {
 			return errorResult(errTierText), nil, nil
+		}
+
+		// CR-02: Validate path before it is used in a Docker volume mount.
+		if err := validatePath(in.Path); err != nil {
+			return errorResult(err.Error()), nil, nil
 		}
 
 		timeout := resolveTimeout(in.TimeoutSeconds)
@@ -176,6 +210,11 @@ func makeGetASTHandler(r Runner) func(context.Context, *mcp.CallToolRequest, Get
 		// Pitfall 5: language is required for get_ast — check before any runner call
 		if in.Language == "" {
 			return errorResult("invalid_request: language is required for get_ast"), nil, nil
+		}
+
+		// CR-02: Validate path before it is used in a Docker volume mount.
+		if err := validatePath(in.Path); err != nil {
+			return errorResult(err.Error()), nil, nil
 		}
 
 		timeout := resolveTimeout(in.TimeoutSeconds)

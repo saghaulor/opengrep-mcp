@@ -54,8 +54,14 @@ func (r *Runner) DumpAST(ctx context.Context, path, language string, timeoutSecs
 		return "", fmt.Errorf("invalid_request: language is required for get_ast")
 	}
 
-	dir := filepath.Dir(path)
-	filename := filepath.Base(path)
+	// filepath.Clean removes trailing slashes before Dir/Base so that a path
+	// ending in "/" does not cause filepath.Base to return ".". CR-02.
+	cleanPath := filepath.Clean(path)
+	dir := filepath.Dir(cleanPath)
+	filename := filepath.Base(cleanPath)
+	if filename == "." || filename == "/" {
+		return "", fmt.Errorf("invalid_request: path %q does not contain a valid filename", path)
+	}
 
 	// Default timeout to 60s when caller omits or provides non-positive value (REQ-mcp-O15 parity)
 	if timeoutSecs <= 0 {
