@@ -7,6 +7,7 @@ package config
 
 import (
 	"fmt"
+	"os"
 )
 
 // Backend represents a supported SAST engine backend.
@@ -35,11 +36,20 @@ func (b Backend) Validate() error {
 // ImageRef returns the Docker image URL and tag for this backend.
 // Must only be called after Validate() returns nil.
 // Returns pinned versions: Semgrep 1.55.0, opengrep 1.20.0 (verified on 2026-05-24).
+//
+// For the opengrep backend the OPENGREP_IMAGE environment variable overrides
+// the default image, which allows locally built images to be used without
+// recompiling the binary:
+//
+//	OPENGREP_IMAGE=opengrep:test opengrep-mcp
 func (b Backend) ImageRef() string {
 	switch b {
 	case BackendSemgrepPro:
 		return "returntocorp/semgrep:1.55.0"
 	case BackendOpengrep:
+		if override := os.Getenv("OPENGREP_IMAGE"); override != "" {
+			return override
+		}
 		return "opengrep/opengrep:1.20.0"
 	default:
 		// Should never be reached if Validate() called first

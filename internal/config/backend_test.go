@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"testing"
 )
 
@@ -51,6 +52,9 @@ func TestBackendValidate(t *testing.T) {
 
 // TestImageRef verifies correct Docker image is returned per backend
 func TestImageRef(t *testing.T) {
+	// Ensure OPENGREP_IMAGE is unset for the default-ref tests.
+	t.Setenv("OPENGREP_IMAGE", "")
+
 	tests := []struct {
 		name        string
 		backend     Backend
@@ -62,7 +66,7 @@ func TestImageRef(t *testing.T) {
 			expectedImg: "returntocorp/semgrep:1.55.0",
 		},
 		{
-			name:        "opengrep image",
+			name:        "opengrep image default",
 			backend:     BackendOpengrep,
 			expectedImg: "opengrep/opengrep:1.20.0",
 		},
@@ -75,6 +79,47 @@ func TestImageRef(t *testing.T) {
 				t.Fatalf("ImageRef() mismatch: expected %q, got %q", tt.expectedImg, img)
 			}
 		})
+	}
+}
+
+// TestImageRefEnvOverride verifies that OPENGREP_IMAGE overrides the default opengrep image.
+func TestImageRefEnvOverride(t *testing.T) {
+	const localImage = "opengrep:test"
+	t.Setenv("OPENGREP_IMAGE", localImage)
+
+	t.Run("opengrep env override applied", func(t *testing.T) {
+		img := BackendOpengrep.ImageRef()
+		if img != localImage {
+			t.Fatalf("ImageRef() with OPENGREP_IMAGE set: expected %q, got %q", localImage, img)
+		}
+	})
+
+	t.Run("semgrep-pro unaffected by OPENGREP_IMAGE", func(t *testing.T) {
+		img := BackendSemgrepPro.ImageRef()
+		const want = "returntocorp/semgrep:1.55.0"
+		if img != want {
+			t.Fatalf("ImageRef() semgrep-pro should not be affected by OPENGREP_IMAGE: expected %q, got %q", want, img)
+		}
+	})
+}
+
+// TestImageRefEnvOverrideEmpty verifies that an empty OPENGREP_IMAGE falls back to the default.
+func TestImageRefEnvOverrideEmpty(t *testing.T) {
+	t.Setenv("OPENGREP_IMAGE", "")
+	img := BackendOpengrep.ImageRef()
+	const want = "opengrep/opengrep:1.20.0"
+	if img != want {
+		t.Fatalf("ImageRef() with empty OPENGREP_IMAGE: expected default %q, got %q", want, img)
+	}
+}
+
+// TestImageRefNoEnvVar verifies the default opengrep image when OPENGREP_IMAGE is unset.
+func TestImageRefNoEnvVar(t *testing.T) {
+	os.Unsetenv("OPENGREP_IMAGE") //nolint:errcheck
+	img := BackendOpengrep.ImageRef()
+	const want = "opengrep/opengrep:1.20.0"
+	if img != want {
+		t.Fatalf("ImageRef() with no OPENGREP_IMAGE env: expected %q, got %q", want, img)
 	}
 }
 
